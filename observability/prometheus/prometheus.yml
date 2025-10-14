@@ -1,0 +1,66 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+  external_labels:
+    cluster: 'cryptostream-gateway'
+    environment: 'local'
+
+scrape_configs:
+  # WebSocket Gateway
+  - job_name: 'ws-gateway'
+    static_configs:
+      - targets: ['ws-gateway:8080']
+        labels:
+          service: 'ws-gateway'
+          component: 'gateway'
+    metrics_path: '/metrics'
+    scrape_interval: 5s
+
+  # Market Simulator
+  - job_name: 'market-sim'
+    static_configs:
+      - targets: ['market-sim:9091']
+        labels:
+          service: 'market-sim'
+          component: 'generator'
+    metrics_path: '/metrics'
+    scrape_interval: 5s
+
+  # Stream Router
+  - job_name: 'stream-router'
+    static_configs:
+      - targets: ['stream-router:9092']
+        labels:
+          service: 'stream-router'
+          component: 'router'
+    metrics_path: '/metrics'
+    scrape_interval: 5s
+
+  # API Control
+  - job_name: 'api-control'
+    static_configs:
+      - targets: ['api-control:3000']
+        labels:
+          service: 'api-control'
+          component: 'api'
+    metrics_path: '/metrics'
+    scrape_interval: 10s
+
+  # Prometheus itself
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+        labels:
+          service: 'prometheus'
+          component: 'monitoring'
+
+# Alerting rules (optional)
+rule_files:
+  # - "alerts.yml"
+
+# Alertmanager configuration (optional)
+# alerting:
+#   alertmanagers:
+#     - static_configs:
+#         - targets: ['alertmanager:9093']
+

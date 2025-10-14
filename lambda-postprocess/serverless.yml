@@ -1,0 +1,92 @@
+service: cryptostream-postprocess
+
+frameworkVersion: '3'
+
+provider:
+  name: aws
+  runtime: nodejs18.x
+  region: ${opt:region, 'us-east-1'}
+  stage: ${opt:stage, 'dev'}
+  memorySize: 256
+  timeout: 30
+  environment:
+    DYNAMODB_TABLE: ${self:service}-events-${self:provider.stage}
+    S3_BUCKET: ${self:service}-archive-${self:provider.stage}
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - dynamodb:PutItem
+            - dynamodb:GetItem
+            - dynamodb:Query
+            - dynamodb:Scan
+          Resource: !GetAtt EventsTable.Arn
+        - Effect: Allow
+          Action:
+            - s3:PutObject
+            - s3:GetObject
+          Resource: !Sub '${ArchiveBucket.Arn}/*'
+
+functions:
+  postprocess:
+    handler: index.handler
+    description: Post-process crypto stream events
+    events:
+      - sqs:
+          arn: !GetAtt ProcessingQueue.Arn
+          batchSize: 10
+      - s3:
+          bucket: archive
+          event: s3:ObjectCreated:*
+          rules:
+            - prefix: raw/
+          existing: true
+
+resources:
+  Resources:
+    EventsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:provider.environment.DYNAMODB_TABLE}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: pk
+            AttributeType: S
+          - AttributeName: sk
+            AttributeType: N
+        KeySchema:
+          - AttributeName: pk
+            KeyType: HASH
+          - AttributeName: sk
+            KeyType: RANGE
+        TimeToLiveSpecification:
+          Enabled: true
+          AttributeName: ttl
+
+    ArchiveBucket:
+      Type: AWS::S3::Bucket
+      Properties:
+        BucketName: ${self:provider.environment.S3_BUCKET}
+        LifecycleConfiguration:
+          Rules:
+            - Id: ArchiveOldEvents
+              Status: Enabled
+              Transitions:
+                - TransitionInDays: 30
+                  StorageClass: GLACIER
+              ExpirationInDays: 365
+
+    ProcessingQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-processing-${self:provider.stage}
+        VisibilityTimeout: 180
+        MessageRetentionPeriod: 86400
+
+  Outputs:
+    FunctionArn:
+      Value: !GetAtt PostprocessLambdaFunction.Arn
+      Export:
+        Name: ${self:service}-function-arn-${self:provider.stage}
+

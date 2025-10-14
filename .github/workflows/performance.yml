@@ -1,0 +1,138 @@
+name: Performance Testing
+
+on:
+  schedule:
+    # Run nightly at 2 AM UTC
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      vus:
+        description: 'Number of virtual users'
+        required: false
+        default: '10000'
+      duration:
+        description: 'Test duration'
+        required: false
+        default: '5m'
+
+jobs:
+  performance-test:
+    name: Run Performance Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Start services
+        run: |
+          docker-compose up -d
+          echo "Waiting for services to be ready..."
+          sleep 90
+
+      - name: Verify services are running
+        run: |
+          docker-compose ps
+          curl -f http://localhost:8080/healthz
+          curl -f http://localhost:3000/health/liveness
+          curl -f http://localhost:9090/-/healthy
+
+      - name: Install k6
+        run: |
+          sudo gpg -k
+          sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
+          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
+          sudo apt-get update
+          sudo apt-get install k6
+
+      - name: Run WebSocket load test
+        run: |
+          mkdir -p results
+          k6 run \
+            --vus ${{ github.event.inputs.vus || '10000' }} \
+            --duration ${{ github.event.inputs.duration || '5m' }} \
+            --out json=results/ws-load-test.json \
+            load/websocket-load-test.js
+
+      - name: Run API load test
+        run: |
+          k6 run \
+            --out json=results/api-test.json \
+            load/api-test.js
+
+      - name: Run spike test
+        run: |
+          k6 run \
+            --out json=results/spike-test.json \
+            load/spike-test.js
+
+      - name: Generate performance report
+        run: |
+          echo "## Performance Test Results" > results/summary.md
+          echo "" >> results/summary.md
+          echo "### Test Configuration" >> results/summary.md
+          echo "- VUs: ${{ github.event.inputs.vus || '10000' }}" >> results/summary.md
+          echo "- Duration: ${{ github.event.inputs.duration || '5m' }}" >> results/summary.md
+          echo "- Timestamp: $(date -u)" >> results/summary.md
+          echo "" >> results/summary.md
+          
+          # Parse results (simplified - in production use proper parser)
+          echo "### Results Summary" >> results/summary.md
+          echo "See attached JSON files for detailed metrics" >> results/summary.md
+
+      - name: Upload results
+        uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: performance-results-${{ github.run_number }}
+          path: results/
+          retention-days: 30
+
+      - name: Collect Prometheus metrics
+        if: always()
+        run: |
+          mkdir -p metrics
+          curl -o metrics/prometheus.txt http://localhost:9090/api/v1/query?query=ws_gateway_active_connections
+          curl -o metrics/broadcast-latency.txt 'http://localhost:9090/api/v1/query?query=histogram_quantile(0.99,%20sum(rate(ws_gateway_broadcast_latency_seconds_bucket[5m]))%20by%20(le))'
+
+      - name: Upload metrics
+        uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: metrics-${{ github.run_number }}
+          path: metrics/
+          retention-days: 7
+
+      - name: Collect logs
+        if: failure()
+        run: |
+          docker-compose logs > docker-logs.txt
+
+      - name: Upload logs
+        uses: actions/upload-artifact@v3
+        if: failure()
+        with:
+          name: docker-logs-${{ github.run_number }}
+          path: docker-logs.txt
+          retention-days: 7
+
+      - name: Stop services
+        if: always()
+        run: docker-compose down -v
+
+      - name: Comment on commit (if triggered manually)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            github.rest.repos.createCommitComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              commit_sha: context.sha,
+              body: '## Performance Test Completed\n\nResults are available in the workflow artifacts.'
+            })
+

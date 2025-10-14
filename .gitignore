@@ -1,0 +1,66 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+ws-gateway/ws-gateway
+market-sim/market-sim
+stream-router/stream-router
+
+# Go
+*.test
+*.out
+vendor/
+
+# Node
+node_modules/
+npm-debug.log
+yarn-error.log
+package-lock.json
+
+# Logs
+*.log
+logs/
+
+# Test results
+results/
+*.json
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker
+*.tar
+.dockerignore
+
+# Environment
+.env
+.env.local
+
+# Build artifacts
+dist/
+build/
+*.zip
+
+# AWS
+.aws-sam/
+
+# Grafana
+grafana-data/
+
+# Prometheus
+prometheus-data/
+
+# Temporary files
+tmp/
+temp/
+

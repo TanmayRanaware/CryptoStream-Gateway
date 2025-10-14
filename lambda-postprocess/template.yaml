@@ -1,0 +1,134 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: CryptoStream Gateway Lambda Post-Processor
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 256
+    Runtime: nodejs18.x
+    Environment:
+      Variables:
+        DYNAMODB_TABLE: !Ref EventsTable
+        S3_BUCKET: !Ref ArchiveBucket
+
+Resources:
+  # Lambda Function
+  PostProcessFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: cryptostream-postprocess
+      CodeUri: ./
+      Handler: index.handler
+      Description: Post-process crypto stream events
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref EventsTable
+        - S3CrudPolicy:
+            BucketName: !Ref ArchiveBucket
+      Events:
+        S3Event:
+          Type: S3
+          Properties:
+            Bucket: !Ref ArchiveBucket
+            Events: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: raw/
+        SQSEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt ProcessingQueue.Arn
+            BatchSize: 10
+
+  # DynamoDB Table
+  EventsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: crypto-stream-events
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: N
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        Enabled: true
+        AttributeName: ttl
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+
+  # S3 Bucket for Archives
+  ArchiveBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'cryptostream-archive-${AWS::AccountId}'
+      LifecycleConfiguration:
+        Rules:
+          - Id: ArchiveOldEvents
+            Status: Enabled
+            Transitions:
+              - TransitionInDays: 30
+                StorageClass: GLACIER
+            ExpirationInDays: 365
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  # SQS Queue for Kafka Connector
+  ProcessingQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: cryptostream-processing-queue
+      VisibilityTimeout: 180
+      MessageRetentionPeriod: 86400
+      ReceiveMessageWaitTimeSeconds: 20
+
+  # Dead Letter Queue
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: cryptostream-dlq
+      MessageRetentionPeriod: 1209600
+
+  # CloudWatch Log Group
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${PostProcessFunction}'
+      RetentionInDays: 7
+
+Outputs:
+  FunctionArn:
+    Description: Lambda Function ARN
+    Value: !GetAtt PostProcessFunction.Arn
+    Export:
+      Name: CryptoStreamPostProcessFunctionArn
+
+  TableName:
+    Description: DynamoDB Table Name
+    Value: !Ref EventsTable
+    Export:
+      Name: CryptoStreamEventsTableName
+
+  BucketName:
+    Description: S3 Bucket Name
+    Value: !Ref ArchiveBucket
+    Export:
+      Name: CryptoStreamArchiveBucketName
+
+  QueueUrl:
+    Description: SQS Queue URL
+    Value: !Ref ProcessingQueue
+    Export:
+      Name: CryptoStreamProcessingQueueUrl
+
