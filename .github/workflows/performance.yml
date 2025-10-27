@@ -85,7 +85,7 @@ jobs:
           echo "See attached JSON files for detailed metrics" >> results/summary.md
 
       - name: Upload results
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v5
         if: always()
         with:
           name: performance-results-${{ github.run_number }}
@@ -100,7 +100,7 @@ jobs:
           curl -o metrics/broadcast-latency.txt 'http://localhost:9090/api/v1/query?query=histogram_quantile(0.99,%20sum(rate(ws_gateway_broadcast_latency_seconds_bucket[5m]))%20by%20(le))'
 
       - name: Upload metrics
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v5
         if: always()
         with:
           name: metrics-${{ github.run_number }}
@@ -113,7 +113,7 @@ jobs:
           docker-compose logs > docker-logs.txt
 
       - name: Upload logs
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v5
         if: failure()
         with:
           name: docker-logs-${{ github.run_number }}
